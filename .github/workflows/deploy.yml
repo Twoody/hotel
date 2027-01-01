@@ -1,0 +1,99 @@
+# Checks every pull request; a push to main also copies the build to the Lightsail box,
+# where nginx serves it (infra/nginx.conf).
+name: Deploy
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('check-{0}', github.ref) || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-west-2
+  DOMAIN: passtow.com
+  INSTANCE: therapist   # shared with tannerwoody.com; see infra/AWS_RESOURCES.md in Twoody/tannerwoody-site
+
+# Actions are pinned to commits: the deploy job holds the AWS role and the box's SSH key.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx eslint .
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.FIREBASE_STORAGE_BUCKET }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist
+          path: dist
+
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Open SSH for this runner
+        run: |
+          RUNNER_CIDR="$(curl -fsS https://checkip.amazonaws.com)/32"
+          echo "RUNNER_CIDR=$RUNNER_CIDR" >> "$GITHUB_ENV"
+          aws lightsail open-instance-public-ports --instance-name "$INSTANCE" \
+            --port-info "fromPort=22,toPort=22,protocol=tcp,cidrs=$RUNNER_CIDR"
+
+      # The key can only write to this site's folder (rrsync in the box's authorized_keys).
+      # No --delete: a tab opened before the deploy still finds its old scripts.
+      - name: Copy the build to the box
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+          TARGET: ubuntu@${{ vars.LIGHTSAIL_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          for i in 1 2 3 4 5 6; do
+            rsync -rtz --delay-updates -e 'ssh -o ConnectTimeout=10' dist/ "$TARGET:/" && exit 0
+            sleep 5
+          done
+          echo "❌ Copy failed"; exit 1
+
+      - name: Close SSH for this runner
+        if: always() && env.RUNNER_CIDR != ''
+        run: |
+          aws lightsail close-instance-public-ports --instance-name "$INSTANCE" \
+            --port-info "fromPort=22,toPort=22,protocol=tcp,cidrs=$RUNNER_CIDR"
+
+      # Asks the box itself, so this also works before DNS points there.
+      - name: The box serves this build
+        run: |
+          curl -fsSL --retry 3 --connect-to "$DOMAIN::${{ vars.LIGHTSAIL_HOST }}:" "http://$DOMAIN/" | diff - dist/index.html

@@ -14,6 +14,8 @@
     - Migration tooling runs again: ESM entry points, fixed template bugs, rollback finds executed migrations, portable service-account path
     - Firestore rules authored to match the app (committed, NOT deployed — see README)
     - Tighten CSP: drop 'unsafe-inline' from script-src; remove phantom functions config
+    - Serve images from this site: Cloud Storage for Firebase now needs a paid plan, so every guide image was broken
+    - Host on Lightsail instead of Firebase Hosting; login and data stay on Firebase
 
 2.2.4
     # Final bug fixes: Booking/calendar element + Maps app bugs

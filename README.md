@@ -59,7 +59,7 @@ And when one application bug needed fixed, it had to be committed twice.
 
 ## Firestore Security Rules
 
-`firestore.rules` in this repo is **not** what is deployed — CI only deploys hosting, and the
+`firestore.rules` in this repo is **not** what is deployed — CI never deploys them, and the
 production rules were edited in the Firebase console. The committed rules now describe what the
 app actually needs (own-user docs, guest-scoped bookings, public read for properties/reviews/hotels)
 and block clients from granting themselves `roles` (admin status is derived from that field).
@@ -72,13 +72,9 @@ Before deploying them:
 
 ## Hosting
 
-Hosting is done on `firebase`.
-**There is a GitHub workflow enabled on the `main` branch to deploy to production when merged and pushed to `remote`.**
-
-- See `.github/workflows/`
-
-- Helpful commands involve:
--- `npm ci && npm run build && firebase deploy --only hosting`
+nginx on the shared `therapist` Lightsail box serves the built files (`infra/nginx.conf`). A push to `main`
+runs the checks and deploys (`.github/workflows/deploy.yml`). Login and data are still on Firebase (Auth and
+Firestore). Images live in `public/`: Cloud Storage for Firebase needs a paid plan.
 
 ### Troubleshooting
 
