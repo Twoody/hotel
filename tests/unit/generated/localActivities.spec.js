@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { vi } from "vitest"
 import { LOCAL_ACTIVITIES } from "@/constants/localActivities.js"
 
@@ -41,6 +42,14 @@ describe.concurrent("Testing LOCAL_ACTIVITIES", () =>
 			]
 			const hasOptionalProperty = optionalProperties.some((prop) => prop in activity)
 			expect(hasOptionalProperty).toBeTruthy()
+		}
+	})
+
+	test("Every thumbnail is a file this site serves", () =>
+	{
+		for (const { thumbnail, } of Object.values(LOCAL_ACTIVITIES))
+		{
+			expect(existsSync(`public${thumbnail}`), thumbnail).toBe(true)
 		}
 	})
 
